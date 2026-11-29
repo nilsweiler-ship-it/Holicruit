@@ -1,20 +1,27 @@
 name: Verify production deploy
 
-# Runs AFTER Railway reports a successful deployment (GitHub deployment_status
-# event), then confirms /api/health serves that commit and runs the read-only
-# smoke suite against production.
+# Runs AFTER Railway reports that the production service (the Railway project
+# serving app.holicruit.com, "captivating-charm") deployed a commit, then
+# confirms /api/health serves that commit and runs the read-only smoke suite.
+#
+# Trigger: the commit status Railway posts ("captivating-charm - Holicruit" =
+# success). Railway's GitHub *deployment* objects are unreliable (the
+# production one can stay "in_progress" forever), and a second Railway project
+# deploying the same repo used to fire this check, which then waited 10 min
+# for a commit that project doesn't serve — delaying "Wait for CI" and failing.
+# If the Railway project is renamed, update the startsWith() context below.
 #
 # Why not `workflow_run` after CI: Railway's "Wait for CI" waits for EVERY GitHub
 # Actions check suite on the commit, and workflow_run runs are attached to the
 # head commit of main, i.e. the same commit Railway is holding. A job that waits
 # for Railway while Railway waits for it deadlocks until the job times out, the
-# job fails, and Railway skips the deploy. deployment_status fires only after
-# Railway has deployed, so it can never block a deploy.
+# job fails, and Railway skips the deploy. The success status is posted only
+# after Railway has deployed, so this job can never block a deploy.
 #
 # Manual run: Actions → Verify production deploy → Run workflow (optional SHA).
 
 on:
-  deployment_status:
+  status:
   workflow_dispatch:
     inputs:
       sha:
@@ -25,19 +32,20 @@ jobs:
   verify:
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event.deployment_status.state == 'success' &&
-       !contains(github.event.deployment_status.environment, 'pr-'))
+      (github.event_name == 'status' &&
+       github.event.state == 'success' &&
+       startsWith(github.event.context, 'captivating-charm'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
       BASE_URL: https://app.holicruit.com
       NO_WEBSERVER: "1"
       CI: "true"
-      SHA: ${{ github.event.deployment.sha || inputs.sha }}
+      SHA: ${{ github.event.sha || inputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.deployment.sha || github.sha }}
+          ref: ${{ github.event.sha || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
